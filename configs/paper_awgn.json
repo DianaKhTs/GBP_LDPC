@@ -1,0 +1,47 @@
+{
+  "description": "AWGN/BPSK reproduction of selected LDPC rows in arXiv:2406.12900v2, Tables 1/2; not a guarantee of identical scores",
+  "seed": 42,
+  "channel": "awgn",
+  "codes": ["ldpc_32_16", "ldpc_96_48", "ldpc_121_60", "ldpc_121_80", "ldpc_128_64"],
+  "training": {
+    "max_steps": 20,
+    "samples_per_step": 4900000,
+    "batch_size": 512,
+    "bp_iterations": 5,
+    "max_candidates": 50,
+    "snrs": [3, 4, 5, 6, 7],
+    "nonzero_syndrome": true,
+    "zero_perturbation": false,
+    "preserve_rank": false,
+    "sample_cache": "cpu"
+  },
+  "evaluation": {
+    "snrs": [3, 4, 5, 6, 7],
+    "bp_iterations": [5, 15],
+    "batch_size": 512,
+    "min_frames": 100000,
+    "min_frame_errors": 50,
+    "max_frames": 1000000000,
+    "progress_batches": 100
+  },
+  "appendix_search": {
+    "trials": 15,
+    "lower_snr": [3, 4, 5],
+    "nonzero_syndrome": [true, false],
+    "zero_perturbation": [false, true],
+    "selection_bp_iterations": 5,
+    "note": "Optional seeded schedule over Appendix A factors, with repeats; authors' exact 15 configurations/seeds are undisclosed. Selection uses mean BER on evaluation SNRs; results are selection-biased as in the described benchmark."
+  },
+  "implementation_choices": [
+    "Numerical guards: signed denominator epsilon max(1e-7,finfo.eps), atanh clipped to +/- (1-finfo.eps); float32, no AMP",
+    "Binary zero tie: omega<0 means H=1, omega>=0 means H=0; exact crossing lambdas, not midpoints",
+    "Stop when no candidate improves the current sampled loss; include unchanged matrix",
+    "No rank, degree or density constraint; nominal training rate from initial GF(2) rank; evaluation records actual rate",
+    "Preserve every original parity-check row, including dependent checks",
+    "Nonzero syndrome is interpreted as the syndrome of channel hard decisions under frozen current H",
+    "Optional +/-1e-7 zero-entry perturbations fixed per outer step; STE derivatives retained",
+    "Main profile is AWGN only; fading and burst channels are outside this configuration",
+    "Batch size 512 and seed 42 are resource/reproducibility choices, not specified in the paper",
+    "max_frames is an explicit safety cap; records failing either stopping target are marked incomplete"
+  ]
+}

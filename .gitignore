@@ -1,0 +1,22 @@
+# Datasets, prepared code matrices, and generated experiment outputs
+/data/
+/results/
+/tests/
+*.alist
+*.npy
+*.npz
+*.pt
+*.pth
+
+# Papers and other PDF documents
+*.[pP][dD][fF]
+
+# Python environments and caches
+/venv/
+/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# macOS metadata
+.DS_Store

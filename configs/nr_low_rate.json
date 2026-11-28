@@ -1,0 +1,31 @@
+{
+  "description": "CRC-free BG2 low-rate extension; not an NR transport/scheduler simulation",
+  "seed": 42,
+  "cases": [
+    {"name": "bg2_k96_e288", "k_prime": 96, "transmitted_bits": 288, "lifting": 16, "rv": 0, "crc": "none"},
+    {"name": "bg2_k96_e384", "k_prime": 96, "transmitted_bits": 384, "lifting": 16, "rv": 0, "crc": "none"},
+    {"name": "bg2_k192_e576", "k_prime": 192, "transmitted_bits": 576, "lifting": 32, "rv": 0, "crc": "none"},
+    {"name": "bg2_k192_e768", "k_prime": 192, "transmitted_bits": 768, "lifting": 32, "rv": 0, "crc": "none"}
+  ],
+  "training": {
+    "max_steps": 20, "samples_per_step": 65536, "batch_size": 16,
+    "bp_iterations": 5, "max_candidates": 50, "snrs": [-2, -1, 0, 1, 2, 3],
+    "nonzero_syndrome": true, "zero_perturbation": false, "sample_cache": "cpu"
+  },
+  "evaluation": {
+    "snrs": [-2, -1, 0, 1, 2, 3], "bp_iterations": [5, 15],
+    "batch_size": 64, "min_frames": 100000, "min_frame_errors": 50,
+    "max_frames": 10000000, "filler_llr": 20.0
+  },
+  "rank_profiles": [false, true],
+  "comparison": {
+    "channel": "AWGN", "modulation": "BPSK 0->+1",
+    "ebn0_rate": "actual independent input bits / transmitted bits",
+    "decoder": "same sparse flooding sum-product for all evaluation graphs",
+    "metrics": "BER and BLER over transmitted coded bits; not transport-block CRC BLER",
+    "initial_competitor": "hidden-variable elimination of rate-matched NR code with minimum-weight pivots; same codewords, different graph",
+    "fairness": "rank-changing optimized codes are reported but marked matched_rate=false",
+    "qc_optimization": false,
+    "training_budget": "extension starting budget, not the original paper's 4.9M samples"
+  }
+}

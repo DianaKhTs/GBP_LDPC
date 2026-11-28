@@ -1,0 +1,15 @@
+{
+  "description": "Compare the paper-style unconstrained optimizer with a rank-preserving extension",
+  "base_config": "configs/rank_awgn.json",
+  "rngRun": 1,
+  "experiments": [
+    {
+      "name": "rank_false",
+      "preserve_rank": false
+    },
+    {
+      "name": "rank_true",
+      "preserve_rank": true
+    }
+  ]
+}

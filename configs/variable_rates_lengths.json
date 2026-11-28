@@ -1,0 +1,19 @@
+{
+  "description": "Array/MacKay length and rate extension using the paper BP formulation; not a reproduction of published scores",
+  "rngRun": 1,
+  "manifest": "data/variable_codes/manifest.json",
+  "paired_evaluation": true,
+  "source_files": ["Experiments/variable_rates_lengths.py", "PrepareCodes/prepare_variable_codes.py"],
+  "codes": ["array_121_60", "array_121_70", "array_121_80", "array_121_90", "array_169_96", "array_169_108", "array_169_120", "mackay_204_102", "mackay_408_204"],
+  "rank_profiles": [true],
+  "training": {
+    "max_steps": 20, "samples_per_step": 65536, "batch_size": 32,
+    "bp_iterations": 5, "max_candidates": 50, "snrs": [1, 2, 3, 4, 5],
+    "nonzero_syndrome": true, "zero_perturbation": false, "sample_cache": "cpu"
+  },
+  "evaluation": {
+    "snrs": [0, 1, 2, 3, 4, 5, 6], "bp_iterations": [5, 15],
+    "batch_size": 64, "min_frames": 100000, "min_frame_errors": 50,
+    "max_frames": 1000000, "progress_batches": 100
+  }
+}
