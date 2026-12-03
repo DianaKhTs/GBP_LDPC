@@ -141,7 +141,7 @@ sbatch Experiments/scripts/paper_slurm.sbatch
 
 ## Appendix A and fidelity limits
 
-For an optional 15-trial schedule:
+The standalone paper runner now performs the 15-trial schedule by default:
 
 ```bash
 bash Experiments/scripts/launch_paper.sh --device cuda --code ldpc_32_16 --appendix-search
@@ -157,13 +157,49 @@ Candidates in each search always see identical data/offsets.
 
 The selected code minimizes average evaluated BER over configured SNRs at BP-5.
 This uses the reported test-SNR selection approach and is not an independent,
-unbiased held-out evaluation. Only one trial is run unless requested; a single
-main-profile run is not expected to match a hyperparameter-selected table.
+unbiased held-out evaluation. Use `--single-trial` to disable the search explicitly; that mode is not expected
+to match a hyperparameter-selected table. `--seed 42` selects a reproducible run.
+Every code saves the resolved `trial_schedule.json` before evaluation/training,
+including all trial seeds and settings. The default selection range is 3..7 dB
+(Appendix B). For a Table 1 selection experiment, use `--selection-snrs 4 5 6`.
+The article does not establish whether the two tables used the same selected
+trial; neither choice can be certified as the authors' exact schedule.
 
 Numerical choices are listed in the config: denominator regularization, atanh
 clipping, the binary tie at omega=0, exact-threshold steps, and accepting only
 improvements over the unchanged candidate. The source does not fully resolve
 these choices; published performance must be checked, not assumed.
+
+## Reproduction launch and verification
+
+From the project root, run the five configured AWGN LDPC experiments:
+
+```bash
+./venv/bin/python -m Experiments.paper_reproduction --device cuda
+```
+
+This launches 15 training trials per code, not one. Full runs are expensive.
+For a pipeline check without a GPU, use a fresh destination:
+
+```bash
+./venv/bin/python -m Experiments.paper_reproduction --device cpu --smoke \
+  --code ldpc_32_16 --output-dir /tmp/ldpc-paper-check
+```
+
+The standalone runner rejects rank preservation. It saves a
+`reproduction_report.json` for each code, identifying unresolved fidelity gaps,
+rank changes and whether all selected evaluation points reached their stopping
+targets. `comparison.csv` includes the paper BER, measured-minus-paper
+`delta_negative_log_ber` (positive is better), and `ber_ratio_to_paper`
+(below one is better). Zero observed errors leave the logarithmic delta blank;
+the zero measured BER/ratio remains an observation, not proof of a zero error
+probability. Reference values are rounded table entries, not exact probabilities.
+
+The finite evaluation cap can leave points incomplete. Do not treat a capped
+point or a smoke run as a reproduced paper score. The reports do not claim an
+exact reproduction: original author matrices, seeds, schedules and some
+numerical/convergence conventions remain unavailable. Baseline agreement is a
+necessary comparison, not proof that the author matrix is identical.
 
 ## Rank-preserving extension
 

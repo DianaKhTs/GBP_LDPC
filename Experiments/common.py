@@ -271,6 +271,12 @@ def RunCode(code, config, device, directory, search=False, baseline_only=False):
         "selection_bp_iterations", config["training"]["bp_iterations"])
     if not baseline_only and selection_iterations not in config["evaluation"]["bp_iterations"]:
         raise ValueError("Trial-selection BP count must be included in evaluation.bp_iterations")
+    selection_snrs = config.get("appendix_search", {}).get(
+        "selection_snrs", config["evaluation"]["snrs"])
+    if not selection_snrs or len(set(selection_snrs)) != len(selection_snrs) or any(
+        snr not in config["evaluation"]["snrs"] for snr in selection_snrs
+    ):
+        raise ValueError("Selection SNRs must be distinct evaluated SNRs")
     H, provenance = LoadCode(code, config["manifest"])
     output_dir = Path(directory)
     output_dir.mkdir(parents=True, exist_ok=False)
@@ -282,6 +288,10 @@ def RunCode(code, config, device, directory, search=False, baseline_only=False):
               output_dir / "metadata.json")
     evaluation_rng = DeriveSeed(config["rngRun"], "evaluation")
     baseline_rng = evaluation_rng if config.get("paired_evaluation", False) else DeriveSeed(config["rngRun"], "baseline")
+    if not baseline_only:
+        WriteJson([dict(trial=index, seed=seed, training=training)
+                   for index, seed, training in TrialSettings(config, search)],
+                  output_dir / "trial_schedule.json")
     baseline = Evaluate(H, config["evaluation"], baseline_rng, device)
     WriteJson(dict(evaluation={"initial": baseline}, history=[], H_initial=H.tolist()),
               output_dir / "baseline.json")
@@ -316,11 +326,14 @@ def RunCode(code, config, device, directory, search=False, baseline_only=False):
                       training_call_seconds=training_call_seconds,
                       provenance=provenance, initial_rank=provenance["rank"], final_rank=final_rank)
         WriteJson(result, directory / "scenario.json")
-        score = sum(r["ber"] for r in evaluation if r["bp_iterations"] == selection_iterations)
-        score /= len(config["evaluation"]["snrs"])
+        score = sum(r["ber"] for r in evaluation
+                    if r["bp_iterations"] == selection_iterations
+                    and r["ebn0_db"] in selection_snrs)
+        score /= len(selection_snrs)
         if score < best_score:
             best_score, selected = score, result
     selected["selection"] = dict(mean_ber=best_score, search=search,
+                                  snrs=selection_snrs, bp_iterations=selection_iterations,
                                   complete=all(r["complete"] for r in selected["evaluation"]["optimized"]),
                                   note="Selection uses evaluated BER; not an independent unbiased test score")
     WriteJson(selected, output_dir / "scenario.json")

@@ -1,6 +1,5 @@
 
 import numpy as np
-import galois
 import torch
 import torch.nn.functional as F
 import time
@@ -8,11 +7,29 @@ from GradientBP.binarization import StraightThrough
 from GradientBP.bp_tensor import TensorBackPropagation
 from GradientBP.randomness import DeriveSeed
 
-GF2 = galois.GF(2)
-
 def CalculateRank(H):
-    A = GF2(H.detach().cpu().numpy().astype(np.int64))
-    return int(np.linalg.matrix_rank(A))
+    """Exact GF(2) rank on a detached CPU copy, without JIT compilation.
+
+    Only the device-to-host copy touches CUDA. All pivoting uses NumPy XOR,
+    including for rank-deficient candidates; no floating-point rank tolerance.
+    """
+    A = H.detach().cpu().numpy()
+    if A.ndim != 2 or not ((A == 0) | (A == 1)).all():
+        raise ValueError("H must be a binary matrix")
+    A = A.astype(np.uint8, copy=True)
+    rank = 0
+    for column in range(A.shape[1]):
+        pivots = np.flatnonzero(A[rank:, column])
+        if not len(pivots):
+            continue
+        pivot = rank + pivots[0]
+        A[[rank, pivot]] = A[[pivot, rank]]
+        rows = rank + 1 + np.flatnonzero(A[rank + 1:, column])
+        A[rows, column:] ^= A[rank, column:]
+        rank += 1
+        if rank == A.shape[0]:
+            break
+    return rank
 
 
 def GenerateTrainLLR(n, rate, samples, batchSz, snrVec, seed, device,
@@ -76,7 +93,7 @@ def CalculateAverageLoss(omega, batches, bp_iterations, loss_fn=None):
 
 
 @torch.no_grad()
-def BinaryLineSearch(omega, grad, batches, curAvgLoss, bp_iterations=5, max_candidates=50, required_rank=None, loss_fn=None):
+def BinaryLineSearch(omega, grad, batches, curAvgLoss, bp_iterations=5, max_candidates=50, required_rank=None, loss_fn=None, candidateFilter=None):
     valid = torch.isfinite(grad) & (grad != 0) 
     lambdaVec = omega[valid]/grad[valid]
     lambdaVec = lambdaVec[torch.isfinite(lambdaVec) & (lambdaVec > 0)]
@@ -91,6 +108,8 @@ def BinaryLineSearch(omega, grad, batches, curAvgLoss, bp_iterations=5, max_cand
         H = StraightThrough(candidate)
         if torch.equal(H, curH):
             continue
+        if candidateFilter is not None and not candidateFilter(H):
+            continue
         if required_rank is not None and CalculateRank(H) != required_rank:
             continue
         loss = CalculateAverageLoss(candidate, batches, bp_iterations, loss_fn)
@@ -102,10 +121,12 @@ def BinaryLineSearch(omega, grad, batches, curAvgLoss, bp_iterations=5, max_cand
 
 def OptimizeH(initH, max_steps=20, samples_per_step=4096, batchSz=256, bp_iterations=5, max_candidates=50, snrVec=(3, 4, 5, 6, 7), seed=42, preserve_rank=False,
               device=None, nonzero_syndrome=True, zero_perturbation=False,
-              sample_cache="none"):
+              sample_cache="none", candidateFilter=None, trainableMask=None):
     """Batched Algorithm 2. Optional CPU sample cache trades RAM for faster search.
 
     Every call starts from initH and returns the final matrix and full history.
+    candidateFilter(H) optionally rejects graphs before loss evaluation.
+    trainableMask optionally freezes entries (0=frozen, 1=trainable).
     """
     if sample_cache not in ("none", "cpu"):
         raise ValueError("sample_cache must be none or cpu")
@@ -114,6 +135,12 @@ def OptimizeH(initH, max_steps=20, samples_per_step=4096, batchSz=256, bp_iterat
     initH = torch.as_tensor(initH, dtype=torch.float32)
     if initH.ndim != 2 or not ((initH == 0) | (initH == 1)).all():
         raise ValueError("initH must be a binary matrix")
+    if candidateFilter is not None and not candidateFilter(initH):
+        raise ValueError("Initial matrix fails the candidate constraints")
+    if trainableMask is not None:
+        trainableMask = torch.as_tensor(trainableMask, device=initH.device)
+        if trainableMask.shape != initH.shape or not ((trainableMask == 0) | (trainableMask == 1)).all():
+            raise ValueError("trainableMask must be binary and match initH")
     if min(samples_per_step, batchSz, bp_iterations, max_candidates) < 1 or max_steps < 0:
         raise ValueError("Invalid sample, batch, iteration, or candidate count")
     if not snrVec:
@@ -125,6 +152,7 @@ def OptimizeH(initH, max_steps=20, samples_per_step=4096, batchSz=256, bp_iterat
         raise ValueError("Initial code rate must be between 0 and 1")
     omega = (1 - 2 * initH).detach().requires_grad_(True)
     history = []
+    cached = None
     for iteration in range(max_steps):
         started = time.perf_counter()
         # Freeze the conditioning matrix once per outer step. Every replay,
@@ -134,6 +162,9 @@ def OptimizeH(initH, max_steps=20, samples_per_step=4096, batchSz=256, bp_iterat
             return GenerateTrainLLR(n, rate, samples_per_step, batchSz, snrVec,
                                     DeriveSeed(seed, "training", iteration), omega.device, H=samplingH,
                                     nonzero_syndrome=nonzero_syndrome)
+        # Drop the old cache BEFORE constructing its replacement. A full cache
+        # can be several GiB; assigning a new list directly keeps both alive.
+        cached = None
         cached = [x.cpu() for x in generated_batches()] if sample_cache == "cpu" else None
         def batches():
             if cached is None:
@@ -154,20 +185,29 @@ def OptimizeH(initH, max_steps=20, samples_per_step=4096, batchSz=256, bp_iterat
             weight = len(llr) / samples_per_step
             (loss * weight).backward()
             curAvgLoss += loss.item() * weight
+        # Do not retain the final cached batch/graph across outer steps.
+        del llr, loss
         grad = omega.grad.detach().clone()
         if not torch.isfinite(grad).all():
             raise RuntimeError("Nonfinite omega grad")
+        if trainableMask is not None:
+            grad *= trainableMask
         step, bestLoss, evaluated = BinaryLineSearch(
             omega.detach(), grad, batches, curAvgLoss, bp_iterations,
-            max_candidates, rank if preserve_rank else None, loss_fn=loss_fn)
+            max_candidates, rank if preserve_rank else None, loss_fn=loss_fn,
+            candidateFilter=candidateFilter)
         prevH = StraightThrough(omega).detach().clone()
         with torch.no_grad():
             omega -= step * grad
         newH = StraightThrough(omega).detach()
+        new_rank = CalculateRank(newH)
+        if preserve_rank and new_rank != rank:
+            raise RuntimeError(
+                f"Rank-preserving update changed GF(2) rank: {rank} -> {new_rank}")
         record = dict(iteration=iteration + 1, loss_before=curAvgLoss,
                       loss_after=bestLoss, step=step, candidates=evaluated,
                       changed_entries=int((prevH != newH).sum()),
-                      rank=CalculateRank(newH), elapsed_seconds=time.perf_counter() - started)
+                      rank=new_rank, elapsed_seconds=time.perf_counter() - started)
         history.append(record)
         if step == 0:
             break
