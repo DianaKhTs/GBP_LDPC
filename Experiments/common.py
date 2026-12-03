@@ -302,6 +302,7 @@ def RunCode(code, config, device, directory, search=False, baseline_only=False):
         WriteComparison(code, result, output_dir / "comparison.csv")
         return result
     best_score, selected = math.inf, None
+    rejected_trials = []
     for trial, seed, settings in TrialSettings(config, search):
         directory = output_dir / f"trial_{trial:02d}"
         directory.mkdir(parents=True, exist_ok=True)
@@ -325,15 +326,33 @@ def RunCode(code, config, device, directory, search=False, baseline_only=False):
                       settings=settings, trial=trial, rngRun=config["rngRun"], training_rng=seed,
                       training_call_seconds=training_call_seconds,
                       provenance=provenance, initial_rank=provenance["rank"], final_rank=final_rank)
+        selection_points = [r for r in evaluation
+                            if r["bp_iterations"] == selection_iterations
+                            and r["ebn0_db"] in selection_snrs]
+        eligible = (len(selection_points) == len(selection_snrs)
+                    and {r["ebn0_db"] for r in selection_points} == set(selection_snrs)
+                    and all(r["complete"] for r in selection_points))
+        score = sum(r["ber"] for r in selection_points) / len(selection_snrs) if eligible else None
+        result["selection_eligibility"] = dict(
+            eligible=eligible, mean_ber=score, snrs=selection_snrs,
+            bp_iterations=selection_iterations)
         WriteJson(result, directory / "scenario.json")
-        score = sum(r["ber"] for r in evaluation
-                    if r["bp_iterations"] == selection_iterations
-                    and r["ebn0_db"] in selection_snrs)
-        score /= len(selection_snrs)
+        if not eligible:
+            rejected_trials.append(trial)
+            continue
         if score < best_score:
             best_score, selected = score, result
+    if selected is None:
+        WriteJson(dict(status="no_complete_trial", rejected_trials=rejected_trials,
+                       snrs=selection_snrs, bp_iterations=selection_iterations),
+                  output_dir / "selection_status.json")
+        raise RuntimeError(
+            f"No trial completed every model-selection point for {code}; "
+            f"per-trial results are saved in {output_dir}. "
+            "Increase the evaluation frame cap or narrow the selection SNR range.")
     selected["selection"] = dict(mean_ber=best_score, search=search,
                                   snrs=selection_snrs, bp_iterations=selection_iterations,
+                                  rejected_incomplete_trials=rejected_trials,
                                   complete=all(r["complete"] for r in selected["evaluation"]["optimized"]),
                                   note="Selection uses evaluated BER; not an independent unbiased test score")
     WriteJson(selected, output_dir / "scenario.json")

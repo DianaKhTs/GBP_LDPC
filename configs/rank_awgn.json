@@ -65,14 +65,15 @@
   },
   "implementation_choices": [
     "Numerical guards: signed denominator epsilon max(1e-7,finfo.eps), atanh clipped to +/- (1-finfo.eps); float32, no AMP",
-    "Binary zero tie: omega<0 means H=1, omega>=0 means H=0; exact crossing lambdas, not midpoints",
+    "Binary zero tie: omega<0 means H=1, omega>=0 means H=0; evaluate just beyond each of the first 50 positive crossing thresholds, with representable rounding",
     "Stop when no candidate improves the current sampled loss; include unchanged matrix",
     "No rank, degree or density constraint; nominal training rate from initial GF(2) rank; evaluation records actual rate",
     "Preserve every original parity-check row, including dependent checks",
     "Nonzero syndrome is interpreted as the syndrome of channel hard decisions under frozen current H",
     "Optional +/-1e-7 zero-entry perturbations fixed per outer step; STE derivatives retained",
     "Experiment is AWGN only; fading and burst channels are outside this configuration",
-    "max_frames is an explicit safety cap; records failing either stopping target are marked incomplete"
+    "max_frames is an explicit safety cap; records failing either stopping target are marked incomplete",
+    "Only trials with complete BP5 evaluations at every selection SNR can win model selection; no qualifying trial produces an explicit failure while retaining per-trial results"
   ],
   "rngRun": 1,
   "manifest": "data/paper/manifest.json"

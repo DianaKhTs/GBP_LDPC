@@ -65,7 +65,7 @@
   },
   "implementation_choices": [
     "Numerical guards: signed denominator epsilon max(1e-7,finfo.eps), atanh clipped to +/- (1-finfo.eps); float32, no AMP",
-    "Binary zero tie: omega<0 means H=1, omega>=0 means H=0; exact crossing lambdas, not midpoints",
+    "Binary zero tie: omega<0 means H=1, omega>=0 means H=0; evaluate just beyond each of the first 50 positive crossing thresholds, with representable rounding",
     "Stop when no candidate improves the current sampled loss; include unchanged matrix",
     "No rank, degree or density constraint; nominal training rate from initial GF(2) rank; evaluation records actual rate",
     "Preserve every original parity-check row, including dependent checks",
@@ -74,6 +74,7 @@
     "Main profile is AWGN only; fading and burst channels are outside this configuration",
     "Batch size 512 and seed 42 are resource/reproducibility choices, not specified in the paper",
     "max_frames is an explicit safety cap; records failing either stopping target are marked incomplete",
-    "Model selection uses BP5 mean BER on the configured test SNR range; --selection-snrs can restrict it to Table 1 SNRs 4,5,6. The paper does not establish whether Tables 1/2 used identical selected trials."
+    "Model selection uses BP5 mean BER on the configured test SNR range; --selection-snrs can restrict it to Table 1 SNRs 4,5,6. The paper does not establish whether Tables 1/2 used identical selected trials.",
+    "Only trials with complete BP5 evaluations at every selection SNR can win model selection; no qualifying trial produces an explicit failure while retaining per-trial results"
   ]
 }

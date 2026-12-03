@@ -94,14 +94,25 @@ def CalculateAverageLoss(omega, batches, bp_iterations, loss_fn=None):
 
 @torch.no_grad()
 def BinaryLineSearch(omega, grad, batches, curAvgLoss, bp_iterations=5, max_candidates=50, required_rank=None, loss_fn=None, candidateFilter=None):
-    valid = torch.isfinite(grad) & (grad != 0) 
-    lambdaVec = omega[valid]/grad[valid]
-    lambdaVec = lambdaVec[torch.isfinite(lambdaVec) & (lambdaVec > 0)]
-    lambdaVec = torch.sort(lambdaVec.flatten()).values
+    valid = torch.isfinite(grad) & (grad != 0)
+    ratios = torch.full_like(omega, float("inf"))
+    ratios[valid] = omega[valid] / grad[valid]
+    lambdaVec = torch.sort(ratios[torch.isfinite(ratios) & (ratios > 0)]).values
     bestStep, bestLoss, evaluated = 0., curAvgLoss, 0
     curH = StraightThrough(omega)
-    for i in range(min(max_candidates, len(lambdaVec))):
-        step = lambdaVec[i]
+    # Keep the first 50 (or configured count) thresholds; tied thresholds
+    # describe the same candidate and need only one loss evaluation.
+    for threshold in torch.unique_consecutive(lambdaVec[:max_candidates]):
+        crossing = valid & (ratios == threshold)
+        edgeOmega, edgeGrad = omega[crossing], grad[crossing]
+        infinity = torch.full_like(edgeOmega, float("inf"))
+        direction = torch.where(edgeGrad > 0, infinity, -infinity)
+        # Target the next representable product beyond omega, then round the
+        # step upward. Merely adding a fixed epsilon (or one ULP to lambda)
+        # need not change step*grad, particularly for subnormal parameters.
+        product = torch.nextafter(edgeOmega, direction)
+        step = torch.maximum(threshold, (product / edgeGrad).max())
+        step = torch.nextafter(step, torch.full_like(step, float("inf")))
         candidate = omega - step * grad
         if not torch.isfinite(candidate).all():
             continue
