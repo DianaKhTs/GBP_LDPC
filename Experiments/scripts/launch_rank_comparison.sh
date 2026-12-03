@@ -32,7 +32,7 @@ LaunchRuns() {
                     shift
                 done
                 ;;
-            --rngRun)
+            --rngRun|--seed)
                 if [[ $# -lt 2 ]]; then
                     echo "--rngRun requires one integer" >&2
                     return 2
@@ -76,4 +76,8 @@ LaunchRuns() {
     done
 }
 
-LaunchRuns Experiments.rank_comparison "$@"
+# Wrappers source this file to reuse the same run-list validation and loop.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    LaunchRuns Experiments.rank_comparison --device cuda --code all \
+        --output-dir "$PWD/results/rank_paper_matched" "$@"
+fi

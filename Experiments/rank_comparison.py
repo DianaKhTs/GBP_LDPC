@@ -30,6 +30,7 @@ def MakeProfile(base, experiment, rngRun, smoke=False):
         dict: Independent configuration with the selected rank constraint.
     """
     config = copy.deepcopy(base)
+    config.setdefault("manifest", "data/paper/manifest.json")
     config["rngRun"] = rngRun
     config["training"]["preserve_rank"] = experiment["preserve_rank"]
     config["description"] = experiment["name"] + ": " + base["description"]
@@ -46,6 +47,7 @@ def MakeProfile(base, experiment, rngRun, smoke=False):
         config["evaluation"].update(min_frames=64, min_frame_errors=2, max_frames=128,
                                     batch_size=32, progress_batches=2, snrs=[3, 4])
         config["appendix_search"]["trials"] = 2
+        config["appendix_search"]["selection_snrs"] = [3, 4]
     return config
 
 
@@ -101,8 +103,11 @@ def SaveComparison(output_dir, profiles, rngRun):
     return path
     
     
-def main():
-    """Launch both rank profiles for one rngRun and save raw comparisons.
+def main(preserve_rank=None):
+    """Launch selected rank profiles for one rngRun and save raw comparisons.
+
+    preserve_rank selects one fixed profile when called by a standalone
+    experiment. None retains the paired launcher for existing commands.
 
     Input:
         CLI: --config, --code, --device, --rngRun, --output-dir,
@@ -115,14 +120,24 @@ def main():
     parser.add_argument("--config", type=Path, default=ROOT / "configs/rank_comparison.json")
     parser.add_argument("--code", default="all")
     parser.add_argument("--device", default="auto")
-    parser.add_argument("--rngRun", type=int)
+    parser.add_argument("--rngRun", "--seed", dest="rngRun", type=int,
+                        help="Run seed, shared with paper_reproduction --seed (default 42)")
     parser.add_argument("--output-dir", type=Path, default=ROOT / "results/rank_comparison")
     parser.add_argument("--smoke", action="store_true")
-    parser.add_argument("--appendix-search", action="store_true")
+    search_group = parser.add_mutually_exclusive_group()
+    search_group.add_argument("--appendix-search", dest="appendix_search", action="store_true",
+                              help="Run the 15-trial paper search (default)")
+    search_group.add_argument("--single-trial", dest="appendix_search", action="store_false",
+                              help="Disable search for both profiles")
+    parser.set_defaults(appendix_search=True)
+    parser.add_argument("--selection-snrs", type=float, nargs="+",
+                        help="SNRs used to select the winning trial; same option as paper_reproduction")
     args = parser.parse_args()
     
     comparison = json.loads(args.config.read_text())
     base = json.loads((ROOT / comparison["base_config"]).read_text())
+    if args.selection_snrs is not None:
+        base["appendix_search"]["selection_snrs"] = args.selection_snrs
     profiles = comparison["experiments"]
     if len(profiles) != 2 or {p["preserve_rank"] for p in profiles} != {True, False}:
         raise ValueError("Configure exactly two profiles: preserve_rank true and false")
@@ -130,22 +145,30 @@ def main():
         Path(p["name"]).name != p["name"] or p["name"] in ("", ".", "..") for p in profiles
     ):
         raise ValueError("Profile names must be distinct folder names")
+    selected_profiles = profiles if preserve_rank is None else [
+        profile for profile in profiles if profile["preserve_rank"] == preserve_rank
+    ]
     rngRun = args.rngRun if args.rngRun is not None else comparison["rngRun"]
     codes = base["codes"] if args.code == "all" else [args.code]
     if any(code not in base["codes"] for code in codes):
         raise ValueError("Unknown code")
+    print(f"Rank experiment: seed={rngRun}, " + (
+        f"{base['appendix_search']['trials']} trials per code/profile"
+        if args.appendix_search and not args.smoke else
+        "2 smoke trials per code/profile" if args.appendix_search else
+        "single trial per code/profile"), flush=True)
     device = SelectDevice(args.device)
     if device.type == "cpu":
         torch.set_num_threads(min(8, os.cpu_count() or 1))
         
     output_dir = args.output_dir / "smoke" if args.smoke else args.output_dir
-    for profile in profiles:
+    for profile in selected_profiles:
         for code in codes:
             path = output_dir / f"rngRun_{rngRun}" / profile["name"] / code
             if path.exists():
                 raise FileExistsError(f"{path} exists; choose a fresh --output-dir")
     output_dir.mkdir(parents=True, exist_ok=True)
-    for profile in profiles:
+    for profile in selected_profiles:
         config = MakeProfile(base, profile, rngRun, args.smoke)
         directory = output_dir / f"rngRun_{rngRun}" / profile["name"]
         directory.mkdir(parents=True, exist_ok=True)
